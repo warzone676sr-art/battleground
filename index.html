@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>2D Battleground FIX</title>
+  <style>
+    body { margin:0; overflow:hidden; background:#000; }
+    canvas { display:block; margin:auto; background:#222; }
+  </style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+canvas.width = 800;
+canvas.height = 500;
+
+const arena = { x:50, y:50, w:700, h:400 };
+
+// GAME STATE
+let level, cutscene, gameOver, sunY;
+let player, enemy, boss;
+let bullets, enemyBullets;
+
+// RESET (IMPORTANT FIX)
+function reset(){
+  level = 1;
+  cutscene = false;
+  gameOver = false;
+  sunY = 500;
+
+  player = { x:100, y:250, size:20, speed:2.5, hp:100, maxHp:100 };
+  enemy  = { x:600, y:250, size:20, hp:70, maxHp:70, speed:1, shootCooldown:0 };
+  boss   = { x:600, y:250, size:35, hp:500, maxHp:500, speed:1.5, active:false, shootCooldown:0 };
+
+  bullets = [];
+  enemyBullets = [];
+}
+
+reset();
+
+// INPUT
+let keys = {};
+let mouse = {x:0,y:0};
+
+document.addEventListener("keydown", e=>{
+  keys[e.key.toLowerCase()] = true;
+  if(e.code === "Space") shootPlayer();
+  if(e.key.toLowerCase() === "r") reset();
+});
+
+document.addEventListener("keyup", e=>{
+  keys[e.key.toLowerCase()] = false;
+});
+
+canvas.addEventListener("mousemove", e=>{
+  const r = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - r.left;
+  mouse.y = e.clientY - r.top;
+});
+
+// SHOOT PLAYER
+function shootPlayer(){
+  if(gameOver || cutscene) return;
+
+  let dx = mouse.x - player.x;
+  let dy = mouse.y - player.y;
+  let d = Math.hypot(dx,dy);
+  if(d === 0) return;
+
+  bullets.push({
+    x:player.x,
+    y:player.y,
+    dx:dx/d,
+    dy:dy/d,
+    speed:4
+  });
+}
+
+// ENEMY SHOOT
+function shootEnemy(obj){
+  let dx = player.x - obj.x;
+  let dy = player.y - obj.y;
+  let d = Math.hypot(dx,dy);
+  if(d === 0) return;
+
+  enemyBullets.push({
+    x:obj.x,
+    y:obj.y,
+    dx:dx/d,
+    dy:dy/d,
+    speed:3
+  });
+}
+
+// CLAMP
+function clamp(o){
+  o.x = Math.max(arena.x+o.size, Math.min(arena.x+arena.w-o.size,o.x));
+  o.y = Math.max(arena.y+o.size, Math.min(arena.y+arena.h-o.size,o.y));
+}
+
+// MOVE PLAYER
+function move(){
+  if(gameOver || cutscene) return;
+
+  if(keys["w"]) player.y -= player.speed;
+  if(keys["s"]) player.y += player.speed;
+  if(keys["a"]) player.x -= player.speed;
+  if(keys["d"]) player.x += player.speed;
+
+  clamp(player);
+}
+
+// DAMAGE
+function dmg(o,a){
+  o.hp -= a;
+  if(o.hp < 0) o.hp = 0;
+}
+
+// ENEMY AI
+function enemyAI(){
+  if(boss.active || cutscene) return;
+
+  let dx = player.x - enemy.x;
+  let dy = player.y - enemy.y;
+  let d = Math.hypot(dx,dy);
+  if(d === 0) return;
+
+  dx /= d;
+  dy /= d;
+
+  if(d > 120){
+    enemy.x += dx * enemy.speed;
+    enemy.y += dy * enemy.speed;
+  }
+
+  if(enemy.shootCooldown <= 0){
+    shootEnemy(enemy);
+    enemy.shootCooldown = 80;
+  } else enemy.shootCooldown--;
+
+  if(d < 35){
+    dmg(player,0.3);
+  }
+
+  clamp(enemy);
+}
+
+// BOSS AI
+function bossAI(){
+  if(!boss.active || cutscene) return;
+
+  let dx = player.x - boss.x;
+  let dy = player.y - boss.y;
+  let d = Math.hypot(dx,dy);
+  if(d === 0) return;
+
+  dx /= d;
+  dy /= d;
+
+  boss.x += dx * boss.speed;
+  boss.y += dy * boss.speed;
+
+  if(d < 45){
+    dmg(player,0.5);
+  }
+
+  if(boss.shootCooldown <= 0){
+    shootEnemy(boss);
+    boss.shootCooldown = 60;
+  } else boss.shootCooldown--;
+
+  clamp(boss);
+}
+
+// BULLETS PLAYER
+function updateBullets(){
+  bullets.forEach(b=>{
+    b.x += b.dx*b.speed;
+    b.y += b.dy*b.speed;
+
+    if(!boss.active){
+      if(Math.hypot(b.x-enemy.x,b.y-enemy.y)<20){
+        dmg(enemy,10);
+        b.hit=true;
+      }
+    } else {
+      if(Math.hypot(b.x-boss.x,b.y-boss.y)<25){
+        dmg(boss,10);
+        b.hit=true;
+      }
+    }
+
+    if(b.x<arena.x||b.x>arena.x+arena.w||b.y<arena.y||b.y>arena.y+arena.h)
+      b.hit=true;
+  });
+
+  bullets = bullets.filter(b=>!b.hit);
+}
+
+// BULLETS ENEMY
+function updateEnemyBullets(){
+  enemyBullets.forEach(b=>{
+    b.x += b.dx*b.speed;
+    b.y += b.dy*b.speed;
+
+    if(Math.hypot(b.x-player.x,b.y-player.y)<20){
+      dmg(player,10);
+      b.hit=true;
+    }
+
+    if(b.x<arena.x||b.x>arena.x+arena.w||b.y<arena.y||b.y>arena.y+arena.h)
+      b.hit=true;
+  });
+
+  enemyBullets = enemyBullets.filter(b=>!b.hit);
+}
+
+// LEVEL SYSTEM
+function nextLevel(){
+  level++;
+  player.hp = player.maxHp;
+
+  if(level >= 20){
+    boss.active = true;
+  } else {
+    enemy.hp = enemy.maxHp + 10;
+    enemy.x = 600;
+    enemy.y = 250;
+  }
+}
+
+// CHECK GAME STATE
+function check(){
+  if(player.hp <= 0){
+    gameOver = true;
+  }
+
+  if(!boss.active && enemy.hp <= 0){
+    nextLevel();
+  }
+
+  if(boss.active && boss.hp <= 0){
+    cutscene = true;
+  }
+}
+
+// CUTSCENE
+function drawCutscene(){
+  let g = ctx.createLinearGradient(0,0,0,500);
+  g.addColorStop(0,"orange");
+  g.addColorStop(1,"black");
+
+  ctx.fillStyle=g;
+  ctx.fillRect(0,0,800,500);
+
+  ctx.fillStyle="white";
+  ctx.font="30px Arial";
+  ctx.fillText("YOU WIN",320,200);
+
+  ctx.fillStyle="yellow";
+  ctx.beginPath();
+  ctx.arc(400,sunY,50,0,Math.PI*2);
+  ctx.fill();
+
+  sunY -= 0.3;
+}
+
+// HP BAR
+function hp(x,y,h,m){
+  ctx.fillStyle="red";
+  ctx.fillRect(x-20,y-30,40,5);
+  ctx.fillStyle="lime";
+  ctx.fillRect(x-20,y-30,40*(h/m),5);
+}
+
+// DRAW
+function draw(){
+  if(cutscene){
+    drawCutscene();
+    return;
+  }
+
+  ctx.clearRect(0,0,800,500);
+
+  ctx.strokeStyle="white";
+  ctx.strokeRect(arena.x,arena.y,arena.w,arena.h);
+
+  ctx.fillStyle="white";
+  ctx.fillText("Level: "+level,10,20);
+
+  // PLAYER
+  ctx.fillStyle="orange";
+  ctx.beginPath();
+  ctx.arc(player.x,player.y,player.size,0,Math.PI*2);
+  ctx.fill();
+  hp(player.x,player.y,player.hp,player.maxHp);
+
+  // ENEMY
+  if(!boss.active){
+    ctx.fillStyle="red";
+    ctx.beginPath();
+    ctx.arc(enemy.x,enemy.y,enemy.size,0,Math.PI*2);
+    ctx.fill();
+    hp(enemy.x,enemy.y,enemy.hp,enemy.maxHp);
+  }
+
+  // BOSS
+  if(boss.active){
+    ctx.fillStyle="purple";
+    ctx.beginPath();
+    ctx.arc(boss.x,boss.y,boss.size,0,Math.PI*2);
+    ctx.fill();
+    hp(boss.x,boss.y,boss.hp,boss.maxHp);
+  }
+
+  // BULLETS
+  ctx.fillStyle="cyan";
+  bullets.forEach(b=>{
+    ctx.beginPath();
+    ctx.arc(b.x,b.y,5,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle="yellow";
+  enemyBullets.forEach(b=>{
+    ctx.beginPath();
+    ctx.arc(b.x,b.y,5,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  if(gameOver){
+    ctx.fillStyle="red";
+    ctx.font="40px Arial";
+    ctx.fillText("GAME OVER - R to restart",160,250);
+  }
+}
+
+// LOOP
+function loop(){
+  move();
+  enemyAI();
+  bossAI();
+  updateBullets();
+  updateEnemyBullets();
+  check();
+  draw();
+
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+
+</body>
+</html>
